@@ -1,0 +1,252 @@
+package mdns
+
+import std.bytes
+import std.text
+import texts
+
+// One instance of a service as a reply describes it.
+struct Instance {
+    // Holds the full name of the instance.
+    Name String
+    // Holds the name of the host that offers it.
+    Host String
+    // Holds the port it listens on.
+    Port u64
+    // Lists the addresses of the host, IPv4 first.
+    Addresses texts.List
+    // Lists the key=value strings of its TXT record.
+    Text texts.List
+
+    // Returns the value of `key` in the TXT record, empty when missing.
+    fn Get(self, key String) String {
+        var index = 0
+        while index < self.Text.Len() {
+            const entry = self.Text.At(index)
+            index += 1
+            const parts = texts.Cut(entry, "=")
+            if texts.Lower(parts.Before) == texts.Lower(key) {
+                return text.Copy(parts.After)
+            }
+        }
+        ""
+    }
+}
+
+// A resource record of a reply: its owner, type and where its data is.
+struct record {
+    owner String
+    kind u64
+    at u64
+    size u64
+}
+
+// Reads the first instance of `kind` a reply describes, taking the
+// port, host, text and addresses from the records that came with it.
+fn ReadInstance(data bytes.Bytes, kind String) Result<own Instance, String> {
+    if lengthOf(data) < 12 return .Err("reply shorter than a DNS header")
+    if (byteAt(data, 2) & 128) == 0 return .Err("not a reply")
+    const listed = records(data) else reason {
+        return .Err(reason)
+    }
+    var found = own Instance {
+        Name = ""
+        Host = ""
+        Port = 0
+        Addresses = texts.NewList()
+        Text = texts.NewList()
+    }
+    const name = instanceName(data, listed, kind) else reason {
+        return .Err(reason)
+    }
+    found.Name = name
+    if found.Name == "" return .Err("the reply names no instance")
+    match described(data, listed, &found) {
+        Ok: {}
+        Err(reason): {
+            return .Err(reason)
+        }
+    }
+    addresses(data, listed, &found)
+    .Ok(found)
+}
+
+fn instanceName(
+    data bytes.Bytes,
+    listed recordList,
+    kind String
+) Result<String, String> {
+    var index = 0
+    while index < listed.Len() {
+        const one = listed.At(index)
+        index += 1
+        if one.kind != 12 || !sameName(one.owner, kind) continue
+        const named = nameAt(data, one.at) else reason {
+            return .Err(reason)
+        }
+        return .Ok(text.Copy(named.name))
+    }
+    .Ok("")
+}
+
+// Takes the port, host and text of the instance from its records.
+fn described(
+    data bytes.Bytes,
+    listed recordList,
+    &found Instance
+) Result<void, String> {
+    var index = 0
+    while index < listed.Len() {
+        const one = listed.At(index)
+        index += 1
+        if !sameName(one.owner, found.Name) continue
+        if one.kind == 33 && one.size >= 7 {
+            found.Port = wordAt(data, one.at + 4)
+            const target = nameAt(data, one.at + 6) else reason {
+                return .Err(reason)
+            }
+            found.Host = text.Copy(target.name)
+        }
+        if one.kind == 16 {
+            found.Text = strings(data, one.at, one.size)
+        }
+    }
+    .Ok
+}
+
+fn addresses(data bytes.Bytes, listed recordList, &found Instance) void {
+    var six = texts.NewList()
+    var index = 0
+    while index < listed.Len() {
+        const one = listed.At(index)
+        index += 1
+        if !sameName(one.owner, found.Host) continue
+        if one.kind == 1 && one.size == 4 {
+            found.Addresses.Append(fourOf(data, one.at))
+        }
+        if one.kind == 28 && one.size == 16 {
+            six.Append(sixOf(data, one.at))
+        }
+    }
+    index = 0
+    while index < six.Len() {
+        found.Addresses.Append(text.Copy(six.At(index)))
+        index += 1
+    }
+}
+
+fn sameName(left String, right String) bool {
+    texts.Lower(withoutDot(left)) == texts.Lower(withoutDot(right))
+}
+
+fn withoutDot(name String) String {
+    if text.EndsWith(name, ".") {
+        const cut = text.Slice(name, 0, text.ByteLen(name) - 1) else {
+            return ""
+        }
+        return cut
+    }
+    text.Copy(name)
+}
+
+fn strings(data bytes.Bytes, at u64, size u64) texts.List {
+    var out = texts.NewList()
+    var place = at
+    while place < at + size {
+        const length = byteAt(data, place)
+        if place + 1 + length > at + size break
+        if length > 0 {
+            out.Append(textOf(data, place + 1, length))
+        }
+        place += 1 + length
+    }
+    out
+}
+
+fn fourOf(data bytes.Bytes, at u64) String {
+    texts.FormatUnsigned(byteAt(data, at), 10) + "." +
+        texts.FormatUnsigned(byteAt(data, at + 1), 10) + "." +
+        texts.FormatUnsigned(byteAt(data, at + 2), 10) + "." +
+        texts.FormatUnsigned(byteAt(data, at + 3), 10)
+}
+
+// Writes an IPv6 address in full groups, without shortening.
+fn sixOf(data bytes.Bytes, at u64) String {
+    var out = ""
+    var group u64 = 0
+    while group < 8 {
+        if group > 0 {
+            out += ":"
+        }
+        out += texts.FormatUnsigned(wordAt(data, at + group * 2), 16)
+        group += 1
+    }
+    out
+}
+
+// Lists the answer, authority and additional records of a reply.
+struct recordList {
+    owners texts.List
+    kinds texts.List
+    places texts.List
+    sizes texts.List
+
+    fn Len(self) i32 {
+        self.owners.Len()
+    }
+
+    fn At(self, index i32) record {
+        record {
+            owner = text.Copy(self.owners.At(index))
+            kind = numberOf(self.kinds.At(index))
+            at = numberOf(self.places.At(index))
+            size = numberOf(self.sizes.At(index))
+        }
+    }
+}
+
+fn numberOf(value String) u64 {
+    match texts.ParseUnsigned(value, 10, 64) {
+        Ok(found): found
+        Err(reason): 0
+    }
+}
+
+fn records(data bytes.Bytes) Result<recordList, String> {
+    const size = lengthOf(data)
+    const questions = wordAt(data, 4)
+    const total = wordAt(data, 6) + wordAt(data, 8) + wordAt(data, 10)
+    var place u64 = 12
+    var index u64 = 0
+    while index < questions {
+        const named = nameAt(data, place) else reason {
+            return .Err(reason)
+        }
+        place = named.next + 4
+        index += 1
+    }
+    var out = recordList {
+        owners = texts.NewList()
+        kinds = texts.NewList()
+        places = texts.NewList()
+        sizes = texts.NewList()
+    }
+    index = 0
+    while index < total {
+        const named = nameAt(data, place) else reason {
+            return .Err(reason)
+        }
+        place = named.next
+        if place + 10 > size return .Err("record runs past the message")
+        const kind = wordAt(data, place)
+        const length = wordAt(data, place + 8)
+        place += 10
+        if place + length > size return .Err("record runs past the message")
+        out.owners.Append(text.Copy(named.name))
+        out.kinds.Append(texts.FormatUnsigned(kind, 10))
+        out.places.Append(texts.FormatUnsigned(place, 10))
+        out.sizes.Append(texts.FormatUnsigned(length, 10))
+        place += length
+        index += 1
+    }
+    .Ok(out)
+}

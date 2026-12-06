@@ -1,0 +1,66 @@
+package mdns
+
+import std.bytes
+import std.text
+import texts
+
+fn hexOf(data bytes.Bytes) String {
+    texts.Hex(data)
+}
+
+fn fromHex(digits String) own bytes.Bytes {
+    const made = texts.FromHex(digits) else reason {
+        panic(reason)
+    }
+    made
+}
+
+test "a query is written as miekg/dns writes it" {
+    const want = "0000000000010000000000000b5f676f6f676c6563617374045f746370" +
+        "056c6f63616c00000c0001"
+    expect(hexOf(Query("_googlecast._tcp.local")) == want)
+}
+
+test "a Cast device is read from its reply" {
+    const reply = fromHex(
+        "0000840000000001000000040b5f676f6f676c6563617374045f746370056c" +
+        "6f63616c00000c000100000078001e1b4368726f6d65636173742d303132" +
+        "33343536373839616263646566c00cc02e001080010000119400431369643d" +
+        "303132333435363738396162636465660d6d643d4368726f6d656361737411" +
+        "666e3d4c6976696e6720526f6f6d2054560963613d3230313232310473743d" +
+        "30c02e0021800100000078001c000000001f490e303132332d343536372d38" +
+        "396162056c6f63616c00c0ad00018001000000780004c0a8012ac0ad001c80" +
+        "01000000780010fe800000000000000000000000000001"
+    )
+    const found = ReadInstance(reply, "_googlecast._tcp.local") else reason {
+        panic(reason)
+    }
+    expect(found.Name == "Chromecast-0123456789abcdef._googlecast._tcp.local")
+    expect(found.Host == "0123-4567-89ab.local")
+    expect(found.Port == 8009)
+    expect(found.Get("fn") == "Living Room TV")
+    expect(found.Get("ID") == "0123456789abcdef")
+    expect(found.Get("missing") == "")
+    expect(found.Addresses.Len() == 2)
+    expect(found.Addresses.At(0) == "192.168.1.42")
+    expect(found.Addresses.At(1) == "fe80:0:0:0:0:0:0:1")
+}
+
+test "replies that point in a loop or run short are refused" {
+    const looped = fromHex(
+        "000084000000000100000000c00c000c0001000000780002c00c"
+    )
+    match ReadInstance(looped, "x") {
+        Ok(found): panic("read")
+        Err(reason): expect(reason != "")
+    }
+    match ReadInstance(fromHex("0000840000000001"), "x") {
+        Ok(found): panic("read")
+        Err(reason): expect(reason != "")
+    }
+    match ReadInstance(fromHex("000000000000000100000000"), "x") {
+        Ok(found): panic("read")
+        Err(reason): expect(reason == "not a reply")
+    }
+    expect(text.ByteLen(QueryAddress()) > 0)
+}

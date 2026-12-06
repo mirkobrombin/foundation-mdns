@@ -1,0 +1,31 @@
+package mdns
+
+import std.bytes
+
+// Returns the multicast address queries go to.
+fn QueryAddress() String {
+    "224.0.0.251:5353"
+}
+
+// Returns a query for the instances of `kind`, such as
+// `_googlecast._tcp.local`. Sent from a port other than 5353 it is a
+// one-shot query, and responders answer the sender directly.
+fn Query(kind String) own bytes.Bytes {
+    const made = bytes.NewBuilder(512) else {
+        panic("out of memory")
+    }
+    var out = made
+    putWord(&out, 0)
+    putWord(&out, 0)
+    putWord(&out, 1)
+    putWord(&out, 0)
+    putWord(&out, 0)
+    putWord(&out, 0)
+    putName(&out, kind)
+    putWord(&out, 12)
+    putWord(&out, 1)
+    const finished = out.Finish() else {
+        panic("out of memory")
+    }
+    finished
+}

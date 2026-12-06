@@ -1,0 +1,150 @@
+package mdns
+
+import std.bytes
+import std.text
+import texts
+
+fn lengthOf(data bytes.Bytes) u64 {
+    const size = data.Len() else {
+        return 0
+    }
+    size
+}
+
+fn byteAt(data bytes.Bytes, at u64) u64 {
+    const value = data.At(at) else {
+        return 0
+    }
+    value
+}
+
+fn wordAt(data bytes.Bytes, at u64) u64 {
+    byteAt(data, at) * 256 + byteAt(data, at + 1)
+}
+
+fn put(&out bytes.Builder, value u64) void {
+    match out.WriteByte(value & 255) {
+        Ok: {}
+        Err(error): panic("query larger than a datagram")
+    }
+}
+
+fn putWord(&out bytes.Builder, value u64) void {
+    put(&out, value >> 8)
+    put(&out, value)
+}
+
+// Writes `name` as DNS labels, ending with the root.
+fn putName(&out bytes.Builder, name String) void {
+    const labels = texts.Split(name, 46)
+    var index = 0
+    while index < labels.Len() {
+        const label = labels.At(index)
+        index += 1
+        if label != "" {
+            putLabel(&out, label)
+        }
+    }
+    put(&out, 0)
+}
+
+fn putLabel(&out bytes.Builder, label String) void {
+    const size = text.ByteLen(label)
+    if size > 63 {
+        panic("DNS label longer than 63 bytes")
+    }
+    put(&out, size)
+    var index u64 = 0
+    while index < size {
+        const value = text.ByteAt(label, index) else {
+            return
+        }
+        put(&out, value)
+        index += 1
+    }
+}
+
+// A name read from a message and the offset just past it.
+struct readName {
+    name String
+    next u64
+}
+
+// Reads the name at `at`, following compression pointers.
+fn nameAt(data bytes.Bytes, at u64) Result<readName, String> {
+    var name = ""
+    var place = at
+    var next u64 = 0
+    var jumps = 0
+    while jumps <= 32 {
+        const step = stepAt(data, place) else reason {
+            return .Err(reason)
+        }
+        if step.end {
+            if jumps == 0 {
+                next = place + 1
+            }
+            return .Ok(readName { name = name next = next })
+        }
+        if step.pointer {
+            if jumps == 0 {
+                next = place + 2
+            }
+            jumps += 1
+            place = step.to
+            continue
+        }
+        if name != "" {
+            name += "."
+        }
+        name += step.label
+        place = step.to
+    }
+    .Err("name points in a loop")
+}
+
+// One step through a name: its end, a pointer, or a label.
+struct nameStep {
+    end bool
+    pointer bool
+    label String
+    to u64
+}
+
+fn stepAt(data bytes.Bytes, place u64) Result<nameStep, String> {
+    const size = lengthOf(data)
+    if place >= size return .Err("name runs past the message")
+    const length = byteAt(data, place)
+    if length == 0 {
+        return .Ok(
+            nameStep { end = true pointer = false label = "" to = place }
+        )
+    }
+    if length >= 192 {
+        if place + 1 >= size return .Err("name runs past the message")
+        const to = (length & 63) * 256 + byteAt(data, place + 1)
+        return .Ok(
+            nameStep { end = false pointer = true label = "" to = to }
+        )
+    }
+    if length > 63 || place + 1 + length > size {
+        return .Err("label too long or past the message")
+    }
+    const label = textOf(data, place + 1, length)
+    .Ok(nameStep {
+        end = false
+        pointer = false
+        label = label
+        to = place + 1 + length
+    })
+}
+
+fn textOf(data bytes.Bytes, at u64, count u64) String {
+    const part = data.Slice(at, at + count) else {
+        return ""
+    }
+    const words = part.Text() else {
+        return ""
+    }
+    words
+}
