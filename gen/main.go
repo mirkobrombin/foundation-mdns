@@ -15,7 +15,7 @@ func main() {
 	q := new(dns.Msg)
 	q.Id = 0
 	q.RecursionDesired = false
-	q.Question = []dns.Question{{Name: "_googlecast._tcp.local.", Qtype: dns.TypePTR, Qclass: dns.ClassINET}}
+	q.Question = []dns.Question{{Name: "_googlecast._tcp.local.", Qtype: dns.TypePTR, Qclass: dns.ClassINET | 1<<15}}
 	qb, _ := q.Pack()
 	fmt.Println("query", hex.EncodeToString(qb))
 

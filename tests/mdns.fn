@@ -17,7 +17,7 @@ fn fromHex(digits String) own bytes.Bytes {
 
 test "a query is written as miekg/dns writes it" {
     const want = "0000000000010000000000000b5f676f6f676c6563617374045f746370" +
-        "056c6f63616c00000c0001"
+        "056c6f63616c00000c8001"
     expect(hexOf(Query("_googlecast._tcp.local")) == want)
 }
 

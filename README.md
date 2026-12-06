@@ -3,8 +3,9 @@
 One-shot multicast DNS queries for Foundation programs: find the devices that offer a service on
 the local network, such as `_googlecast._tcp.local`.
 
-- `Query(kind)` writes a query for the instances of a service. Sent to `QueryAddress()` from a
-  port other than 5353, it asks responders to answer the sender directly.
+- `Query(kind)` writes a query for the instances of a service with the unicast-response bit
+  set. Sent to `QueryAddress()` from a port other than 5353, responders answer the address and
+  port it came from.
 - `ReadInstance(reply, kind)` reads the first instance a reply names, with the port and host of
   its SRV record, the strings of its TXT record (`Get(key)` returns one value) and the IPv4 and
   then IPv6 addresses of the host, taken from the records that came in the same reply.
